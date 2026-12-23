@@ -2,7 +2,7 @@
 
 ## Choosing an output path
 
-Short text uses exclusive creation and text read-back. Long composition accepts a brief and optional reference. The speaker sees `compose_document` when `long_request` matches an authoring verb plus a size or format cue. Its estimate uses two tokens per word, 600 per page or chapter, or the supplied token count. Certain terms and a DOCX filename can trigger it directly. The delegated files suite also exposes composition. [actions.py L18–24](../actions.py#L18-L24) · [actions.py L46–61](../actions.py#L46-L61) · [writer.py L26–36](../writer.py#L26-L36) · [agent.py L624–648](../agent.py#L624-L648)
+Short text uses exclusive creation and text read-back. Long composition accepts a brief and optional reference. The speaker sees `compose_document` when `long_request` matches an authoring verb plus a size or format cue. Its estimate uses two tokens per word, 600 per page or chapter, or the supplied token count. Certain terms and a DOCX filename can trigger it directly. The delegated files suite also exposes composition. [actions.py L18–24](../actions.py#L18-L24) · [actions.py L46–61](../actions.py#L46-L61) · [writer.py L26–36](../writer.py#L26-L36) · [agent.py L695–740](../agent.py#L695-L740)
 
 ## Project lifecycle
 

@@ -2,17 +2,21 @@
 import hashlib
 import json
 import re
-from difflib import SequenceMatcher
 import yaml
 
-from agent import DATA, WORKER, tool
-from browser import site, stable_url
+from agent import DATA, tool
+from browser import stable_url
 
 ROOT = DATA/'skills'
 # Only actions with a fresh read-back make repeatable steps. Never replay a form,
 # a shell command, a message, or a write from the chat log.
 READS = {'speaker_volume':set(), 'media_players':set(), 'inbox_count':set(),
          'list_files':{'directory','pattern'}, 'app_find':{'query'}}
+
+
+def specialty(group):
+    # Web search and web playback operate on the same browser session.
+    return 'browser' if group=='music' else group
 
 
 def slug(name):
@@ -51,7 +55,8 @@ def sections(name,body):
 
 
 class Skills:
-    def __init__(self, agent):
+    def __init__(self, agent, owner=None):
+        self.owner = owner
         self.agent = agent
         self.active = {}
 
@@ -87,6 +92,7 @@ class Skills:
 
         if not maintenance and not self.lesson:
             self.apply_plans(self.review)
+        self.library = self.libraries()
 
     def apply_plans(self,review):
         # Changes are derived from the exact source. Editing the Markdown wins immediately.
@@ -106,30 +112,42 @@ class Skills:
                     local = [k for k,f in self.agent.builtins.items()
                              if k in words and (k in tools or f.group in tools)]
                     self.catalog[key] = (title,text,local or tools)
-                    self.metadata[key] = {}
+                    self.metadata[key] = dict(owner=self.metadata[name].get('owner'))
                     self.sections[key] = name
                 self.catalog[name] = (description,'I use use_skill for the relevant section: '+', '.join(parts),[])
                 self.derived.update([name,*parts])
-        if review.get('libraries'):
-            self.library = self.libraries()
+
+    def owner_for(self,tools):
+        for name in tools:
+            fn = self.agent.builtins.get(name)
+            group = fn.group if fn else name
+            if group not in ('core','paging','memory') and (fn or any(f.group==group for f in self.agent.builtins.values())):
+                return specialty(group)
+        return self.owner or 'general'
 
     def libraries(self):
-        groups = {}
-        available = {f.group for f in self.agent.builtins.values()}
-        for name,(_,_,tools) in self.catalog.items():
-            groups[name] = next((key if key in available else self.agent.builtins[key].group
-                                 for key in tools if key in available or key in self.agent.builtins),'general')
-        return groups
+        return {k:self.metadata[k].get('owner') or self.owner_for(v[2]) for k,v in self.catalog.items()}
 
-    def specialty(self):
-        return next((self.library[n] for n in reversed(self.active) if n in self.library),'')
+    def local(self,name):
+        return self.library[name] in (self.owner,'general')
 
     def routine(self):
-        if self.lesson or self.failed or len(self.active)!=1 or len(self.completed)<2:
+        # Only the worker that performed the actions nominates them. No inference on the live path.
+        if not self.owner or self.failed or self.lesson or not self.completed or len(self.active)!=1:
             return
-        name, = self.active
-        if name in self.sources and name not in self.derived and not self.metadata[name].get('shortcut'):
-            return self.sources[name],[receipt for _,_,_,receipt in self.completed]
+        skill, = self.active
+        if skill in self.derived or self.metadata[skill].get('shortcut'):
+            return
+        name,_,result,receipt = self.completed[-1]
+        if (name in ('play_music','play_video','media') and result.get('verified') and stable_url(result['url'])
+                and any(n in ('play_music','play_video') for n,_,_,_ in self.completed)):
+            receipts = [receipt]
+        elif len({n for n,_,_,_ in self.completed})>1 and all(
+                n in READS and repeatable(n,a) for n,a,_,_ in self.completed):
+            receipts = [r for _,_,_,r in self.completed]
+        else:
+            return
+        return dict(owner=self.owner,skill=skill,source=self.sources.get(skill),receipts=receipts)
 
     def starters(self, pc):
         """One-time setup. Keep existing user edits and never launch an app during discovery."""
@@ -150,8 +168,6 @@ class Skills:
     def save_skill(self, name:str, description:str, instructions:str, tools:str=''):
         """I save a workflow with its name, when it applies, my method and space-separated tool or group names."""
         name = slug(name).removesuffix('-skill')
-        if self.lesson:
-            instructions = self.lesson
         if not name or not description.strip() or not instructions.strip():
             raise ValueError('Supply name, description and instructions')
         names = list(dict.fromkeys(re.findall(r'\w+',tools)))
@@ -159,11 +175,14 @@ class Skills:
         missing = set(names) - known.keys() - {f.group for f in known.values()}
         if missing:
             raise ValueError('Unknown tools: '+', '.join(sorted(missing))+'. Load their group or build the plugin first.')
+        if name in self.catalog and not self.local(name):
+            raise ValueError(f'{name} belongs to {self.library[name]}. I can delegate the edit.')
         return self.write(name,description,instructions,names)
 
     def write(self,name,description,instructions,names,**extra):
         path = ROOT/name/'SKILL.md'
         path.parent.mkdir(parents=True,exist_ok=True)
+        extra.setdefault('owner',self.owner_for(names))
         data = dict(tools=' '.join(names),**extra)
         meta = dict(name=name,description=description,metadata=data)
         text = '---\n'+yaml.safe_dump(meta,sort_keys=False,allow_unicode=True)+'---\n\n'+instructions.strip()+'\n'
@@ -174,6 +193,8 @@ class Skills:
             raise IOError('Skill write did not verify')
         self.catalog[name] = (description,instructions,names)
         self.metadata[name] = data
+        self.library[name] = data['owner']
+        self.sources[name] = hashlib.sha256((name+'\0'+text).encode()).hexdigest()
         return dict(saved=name,path=path,tools=names,verified=True)
 
     def bind(self, shortcut):
@@ -190,24 +211,23 @@ class Skills:
                 result = self.agent.builtins[name](**args)
                 results.append(dict(tool=name,result=result))
             return results[0]['result'] if len(results)==1 else results
-        run.__name__, run.__doc__, run.parameters = schema['name'], 'I run my saved routine — '+schema['description'], schema['parameters']
+        run.__name__, run.parameters = schema['name'], schema['parameters']
+        run.__doc__ = 'I run my saved routine — '+schema['description']
         if run.__name__ in self.agent.tools:
             raise ValueError('Shortcut name in use')
         self.agent.tools[run.__name__] = run
         return run.__name__
 
     @tool('core')
-    def use_skill(self, name:str='', library:str=''):
-        """I automatically load matching skills and super-tools. I can list my library, switch libraries, or load any skill by name."""
+    def use_skill(self, name:str=''):
+        """I list methods in my workspace or load one by name."""
         name = slug(name)
         if not name:
-            if self.library:
-                group = library or self.specialty()
-                return dict(libraries=sorted(set(self.library.values())),
-                            skills={k:self.catalog[k][0] for k,g in self.library.items() if g==group})
-            return {k:v[0] for k,v in self.catalog.items()}
+            return {k:v[0] for k,v in self.catalog.items() if self.local(k)}
+        if name not in self.catalog or not self.local(name):
+            raise ValueError('No such skill in my workspace. I can list mine with use_skill().')
         if name in self.active:
-            return dict(skill=name,already_loaded=True)
+            return dict(skill=name,instructions=self.catalog[name][1])
         _, body, names = self.catalog[name]
         data = self.metadata[name]
         tools = [k for k,f in self.agent.tools.items() if k in names or f.group in names]
@@ -215,14 +235,17 @@ class Skills:
             try:
                 command = self.bind(data['shortcut'])
                 tools.append(command)
-                body = f'I can use the {command} super-tool for this routine or the individual tools as needed.\n'+body
+                if data.get('learned'):
+                    body = f'I call {command} for this routine. I can read the original method with use_skill("{name}") for variations.'
+                else:
+                    body = f'I use {command} for the saved routine.\n'+body
             except (KeyError,TypeError,ValueError,AttributeError) as exc:
                 self.agent.log('shortcut_unavailable',name=name,reason=str(exc))
         if name in self.sections:
             self.active.pop(self.sections[name],None)
         self.active[name] = body
         self.agent.pinned.update(tools)
-        self.agent.log('skill',name=name,tools=tools)
+        self.agent.log('skill',name=name,tools=tools,owner=self.owner)
         self.agent.status('Using skill '+name)
         return dict(skill=name,tools=tools)
 
@@ -240,100 +263,18 @@ class Skills:
         return [k.replace('-',' ')+' '+v[0] for k,v in self.catalog.items()]
 
     def match(self, query, vector, group_score):
-        """Prefer an explicit skill name, otherwise compare descriptions to native tools."""
-        if not self.catalog:
+        labels = {k:v for k,v in self.catalog.items() if self.local(k)}
+        if not labels:
             return {}
-        labels = self.catalog
-        scores = {k:float(vector @ v) for k,v in
-                  zip(labels,self.agent.vectors(self.labels()))}
+        descriptions = [k.replace('-',' ')+' '+v[0] for k,v in labels.items()]
+        scores = {k:float(vector @ v) for k,v in zip(labels,self.agent.vectors(descriptions))}
         words = '-'+slug(query)+'-'
         named = [k for k in labels if '-'+k+'-' in words]
-        best = max(scores,key=scores.get)
-        if named:
-            named += [k for k,parent in self.sections.items()
-                      if parent in named and '-'+slug(labels[k][0])+'-' in words]
-            best = max(named,key=len)
-        elif scores[best] <= max(.60,group_score):
-            best = None
-        if best and self.metadata[best].get('learned') and self.metadata[best].get('shortcut'):
-            # A similar topic alone does not identify a specific show or video.
-            close = all(any(SequenceMatcher(None,term,w).ratio()>.85 for w in words.split('-'))
-                        for term in best.split('-'))
-            steps = self.metadata[best]['shortcut']['steps']
-            another_video = any(s['tool']=='play_video' for s in steps) and re.search(r'\banother\b',query,re.I)
-            if not close or another_video or re.search(r'\b(different|instead|without|except|other|don.t|not)\b',query,re.I):
-                best = None
-        if not best and 'music-source' in labels and re.search(r'\b(music|songs?|playlist|tunes?|ambi[ae]nce)\b',query,re.I):
-            best = 'music-source'
-        if best=='music-source' and re.search(r'\b(pause|stop|resume|volume|status|mute|skip)\b',query,re.I):
-            best = None
-        # A delegated paraphrase can match the index of an already selected section.
-        if best and not any(self.sections.get(k)==best for k in self.active):
-            self.use_skill(best)
-        return {k:round(score,4) for k,score in scores.items()
-                if score>.60 or k in named or k==best}
-
-    def label(self,question,previous,subject):
-        """The local model names the task. It never picks executable steps or arguments."""
-        prompt = ("I name a repeatable routine with a short, distinctive phrase from the user's request. "
-                  "I use the previous request to resolve a clarification and leave the name empty for vague or one-off tasks.")
-        reply = self.agent.generate(WORKER,[dict(role='system',content=prompt),
-            dict(role='user',content=json.dumps(dict(previous=previous,request=question,subject=subject)))],
-            format=dict(type='object',properties=dict(name=dict(type='string')),required=['name']))
-        name = slug(json.loads(reply['content'])['name'])
-        source = slug(' '.join((previous,question,subject)))
-        if name and '-'+name+'-' in '-'+source+'-' and name not in ('music','video','movie','show','song','playlist'):
-            return name
-
-    def learn(self,question,previous):
-        if self.derived.intersection(self.active):
-            return
-        if self.lesson or not self.completed or re.search(r"\b(password|passcode|secret|token|just this once|this time only|don.t remember)\b",previous+' '+question,re.I):
-            return
-        name,args,result,receipt = self.completed[-1]
-        if name in ('play_music','play_video','media') and result.get('verified'):
-            url = stable_url(result['url'])
-            if not url:
-                return
-            if name=='play_music' and re.search(r'\byou\s*tube\b',previous+' '+question,re.I) and 'music-source' not in self.catalog:
-                self.write('music-source','Play music, songs or a playlist using the preferred service.',
-                           'I use play_music to search YouTube unless another source is requested.',
-                           ['play_music'],learned=True,receipts=[receipt])
-                self.agent.log('learned',skill='music-source',receipts=[receipt])
-            label = self.label(question,previous,args.get('query',''))
-            if not label:
-                return
-            if label in self.catalog and not (self.metadata[label].get('learned') and
-                    re.search(r'\b(from now on|new default|use this instead|always use)\b',question,re.I)):
-                return
-            mode = ' in fullscreen' if result['fullscreen'] else ''
-            description = f"Play {label.replace('-',' ')} on {site(url)}{mode}."
-            body = 'I open the saved video and check playback.'
-            tools = ['music']
-            steps = [dict(tool='play_video',args=dict(url=url,fullscreen=result['fullscreen']))]
-            receipts = [receipt]
-        elif len(self.completed)>1 and all(repeatable(n,a) and n in READS for n,a,_,_ in self.completed):
-            steps = [dict(tool=n,args=a) for n,a,_,_ in self.completed]
-            receipts = [r for _,_,_,r in self.completed]
-            tools = [s['tool'] for s in steps]
-            if len(set(tools))<2:
-                return
-            if len(self.active)>1:
-                return
-            if self.active:
-                label, = self.active
-                description,body,names = self.catalog[label]
-                if set(names)!=set(tools) or 'shortcut' in self.metadata[label]:
-                    return
-            else:
-                label = self.label(question,previous,' '.join(tools))
-                if not label or label in self.catalog:
-                    return
-                description = 'Check '+label.replace('-',' ')+'.'
-                body = 'I report the fresh results in order.'
-        else:
-            return
-        self.shortcut(label,description,body,tools,steps,receipts)
+        best = max(named,key=len) if named else max(scores,key=scores.get)
+        if named or scores[best]>max(.60,group_score):
+            if not any(self.sections.get(k)==best for k in self.active):
+                self.use_skill(best)
+        return {k:round(score,4) for k,score in scores.items() if score>.60 or k in named}
 
     def shortcut(self,label,description,body,tools,steps,receipts=()):
         spec = shortcut_spec(label,description,steps)

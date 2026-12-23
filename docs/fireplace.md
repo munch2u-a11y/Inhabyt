@@ -4,6 +4,8 @@
 
 We started with a fresh history and June’s usual **Curious** profile. These are screenshots from the desktop app running Qwen3.5 9B. The browser preference, skill and shortcut all came from this conversation.
 
+The screenshots show the version that learned this routine during chat. Today the browser worker records successful runs, and [overnight review](08-maintenance.md#which-changes-qualify) can add the shortcut after two or more matching runs of the same skill.
+
 ## 1. Decide what to play
 
 June asked about the source, volume, music and when to start. We chose a fireplace with quiet piano on YouTube and asked June to save the method without starting playback.

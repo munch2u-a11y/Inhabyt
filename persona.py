@@ -31,11 +31,6 @@ TONE = dict(
     mode=dict(type='choice',instructions='How should I respond to the new message?',
               criteria=dict(task='Practical help',chat='Casual conversation',banter='Play along with a joke',
                             reflection='Explore an idea',support='Listen and offer emotional support')),
-    scope=dict(type='choice',instructions='What does this request involve?',
-               criteria=dict(tools='Files, apps, devices or online services',
-                             conversation='Conversation, memories or general knowledge')),
-    request=dict(type='choice',instructions='What kind of help should I give?',
-                 criteria=dict(action='I do the work or check something',advice='I explain how or suggest ideas')),
     stance=dict(type='choice',instructions='What kind of answer does the user want?',
                 criteria=dict(infer='A likely explanation, identification from clues, or recommendation',
                               verify='An exact account, quote, or confirmed outcome',
@@ -100,9 +95,13 @@ def recall(agent, question, recent, mode, observed):
 
 def prepare(agent, question, recent):
     """Choose the conversational tone separately from evidence retrieval."""
+    def intro(temperament=True):
+        route = agent.reply_to
+        voice = introduction(temperament,route.speaker)
+        return voice+f" I'm replying {'aloud' if route.aloud else 'in text'} via {route.channel}."
     basic = dict(mode='task',observed='none')
-    if agent.skills.lesson or any(agent.skills.metadata[k].get('shortcut') for k in agent.skills.active):
-        return introduction(False)+' '+MODES['task'], [], basic
+    if agent.skills.lesson:
+        return intro(False)+' '+MODES['task'], [], basic
     try:
         if CHECK==D1:
             started = monotonic()
@@ -118,19 +117,16 @@ def prepare(agent, question, recent):
                                       recent=recent[-2:],format=SCHEMA)
             choice = json.loads(response['content'])
         mode, observed = choice['mode'], choice['style']
-        handoff = choice.get('scope')=='tools' and choice.get('request')=='action'
-        if handoff:
-            mode = 'task'
-        elif mode=='chat' and observed in HUMOR:
+        if mode=='chat' and observed in HUMOR:
             mode = 'banter'
         if mode in ('task','support'):
             observed = 'none'
         style, memory, sources = recall(agent,question,recent,mode,observed)
         stance = choice['stance']
-        voice = ' '.join(filter(None,[introduction(mode not in ('task','support')),MODES[mode],style,STANCE[stance]]))
-        return voice, memory, dict(mode=mode,observed=observed,stance=stance,handoff=handoff,**sources)
+        voice = ' '.join(filter(None,[intro(mode not in ('task','support')),MODES[mode],style,STANCE[stance]]))
+        return voice, memory, dict(mode=mode,observed=observed,stance=stance,**sources)
     except Stopped:
         raise
     except Exception as exc:
         agent.log('persona_error',reason=str(exc))
-        return introduction(), [], basic
+        return intro(), [], basic

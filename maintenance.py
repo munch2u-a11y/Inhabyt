@@ -8,6 +8,7 @@ from agent import Agent, CTX, DATA, EMBED, NOTES, PAGE, RESERVE, WORKER, pieces,
 from context_window import tokenizer
 from persona import STYLES
 from skills import READS, ROOT, repeatable, sections, shortcut_spec
+from browser import stable_url
 
 BUDGET = int(setting('SKILL_TOKENS',str((CTX-RESERVE)//3)))
 
@@ -44,33 +45,68 @@ dependencies between sections, or uncertainty. I only assess the text."""
     return json.loads(reply['content'])['independent'] is True
 
 
-def routines(db):
-    """Group only completed, error-free uses of an unchanged, named skill."""
+def verified_steps(db,receipts):
+    """Recover arguments from actual calls and the direct playback target from its result."""
+    steps = []
+    for receipt in receipts:
+        row = db.execute("""SELECT json_extract(c.payload,'$.tool'),json_extract(c.payload,'$.arguments'),
+            json_extract(r.payload,'$.value') FROM events r JOIN events c ON c.id=json_extract(r.payload,'$.call')
+            WHERE r.id=? AND r.kind='result' AND c.kind='call'
+            AND json_extract(r.payload,'$.error')=0""",(receipt,)).fetchone()
+        if not row:
+            return
+        name,args,value = row
+        if len(receipts)==1 and name in ('play_music','play_video','media'):
+            result = json.loads(value)
+            url = stable_url(result.get('url',''))
+            if result.get('verified') is True and url and isinstance(result.get('fullscreen'),bool):
+                return [dict(tool='play_video',args=dict(url=url,fullscreen=result['fullscreen']))]
+            return
+        args = json.loads(args)
+        if name not in READS or not repeatable(name,args):
+            return
+        steps.append(dict(tool=name,args=args))
+    if len({s['tool'] for s in steps})>1:
+        return steps
+
+
+def promotions(agent):
+    """Only compact repeated, identical outcomes of an unchanged specialist method."""
+    skills,db = agent.skills,agent.db
     runs = {}
     for payload, in db.execute("""SELECT e.payload FROM events e
             JOIN memory m ON m.id=json_extract(e.payload,'$.turn')
             WHERE e.kind='answer' AND m.answer IS NOT NULL
-            AND json_extract(e.payload,'$.routine') IS NOT NULL ORDER BY e.id"""):
+            AND (json_array_length(e.payload,'$.routines')>0 OR json_extract(e.payload,'$.routine') IS NOT NULL)
+            ORDER BY e.id"""):
         item = json.loads(payload)
-        signature, receipts = item['routine']
-        steps = []
-        for receipt in receipts:
-            row = db.execute("""SELECT json_extract(c.payload,'$.tool'),json_extract(c.payload,'$.arguments')
-                FROM events r JOIN events c ON c.id=json_extract(r.payload,'$.call')
-                WHERE r.id=? AND r.kind='result' AND c.kind='call'
-                AND json_extract(r.payload,'$.error')=0""",(receipt,)).fetchone()
-            if not row or row[0] not in READS or not repeatable(row[0],json.loads(row[1])):
-                break
-            steps.append(dict(tool=row[0],args=json.loads(row[1])))
-        else:
-            if len({s['tool'] for s in steps})>1:
-                runs.setdefault(signature,[]).append((steps,receipts))
-    return runs
+        candidates = item.get('routines',[])
+        if item.get('routine'):  # Earlier versions recorded a named skill hash and read receipts.
+            source,receipts = item['routine']
+            name = next((n for n,h in skills.sources.items() if h==source),None)
+            if name:
+                candidates.append(dict(owner=skills.library[name],skill=name,source=source,receipts=receipts))
+        for c in candidates:
+            name = c['skill']
+            if (not name or skills.sources.get(name)!=c['source'] or skills.library[name]!=c['owner']
+                    or skills.metadata[name].get('shortcut')):
+                continue
+            steps = verified_steps(db,c['receipts'])
+            if steps:
+                runs.setdefault(name,[]).append((item['turn'],steps,c['receipts']))
+    changes = {}
+    for name,uses in runs.items():
+        steps = uses[0][1]
+        if len({turn for turn,_,_ in uses})<2 or any(run!=steps for _,run,_ in uses):
+            continue
+        if steps[0]['tool']!='play_video' and any(step['args'] for step in steps):
+            continue
+        changes[name] = dict(owner=skills.library[name],steps=steps,receipts=[r for _,_,ids in uses for r in ids])
+    return changes
 
 
 def review_skills(agent, previous, changed, count):
     skills = agent.skills
-    runs = routines(agent.db)
     plans, issues = {}, list(skills.load_errors)
     for name,(description,body,tools) in skills.catalog.items():
         source = skills.sources[name]
@@ -82,15 +118,6 @@ def review_skills(agent, previous, changed, count):
                 skills.bind(meta['shortcut'])
             except (ValueError,KeyError,TypeError,AttributeError,IndexError) as exc:
                 issues.append(f'{name}: {exc}')
-        else:
-            uses = runs.get(source,[])
-            if len(uses)>1 and all(steps==uses[0][0] for steps,_ in uses):
-                steps = uses[0][0]
-                # A changing query or folder belongs to the user, not a fixed shortcut.
-                if all(not s['args'] and (s['tool'] in tools or agent.builtins[s['tool']].group in tools)
-                       for s in steps):
-                    plan.update(shortcut=shortcut_spec(name,description,steps),
-                                receipts=[r for _,ids in uses for r in ids])
         size = count(body)
         if size>BUDGET:
             parts = sections(name,body)
@@ -150,6 +177,7 @@ def maintain():
         raise ValueError(f'Cannot measure skill tokens for {WORKER}')
     def count(text):
         return len(enc.encode(text).ids)
+    changes = promotions(agent)
     plans,issues = review_skills(agent,last,files[1:]!=last.get('inventory',[])[1:],count)
     failures = Counter()
     for kind,tool in db.execute("""SELECT kind,json_extract(payload,'$.tool') FROM events
@@ -174,6 +202,17 @@ def maintain():
     try:
         if progress(db)!=cursor or inventory()!=files:
             raise RuntimeError('Conversation or files changed during review. No plan published.')
+        for name,change in changes.items():
+            steps = change['steps']
+            description,body,tools = skills.catalog[name]
+            meta = dict(skills.metadata[name])
+            meta.pop('tools',None)
+            actions = ', then '.join(step['tool']+' '+json.dumps(step['args']) for step in steps)
+            meta.update(owner=change['owner'],learned=True,receipts=change['receipts'],
+                        shortcut=shortcut_spec(name,actions,steps))
+            skills.write(name,description,body,tools,**meta)
+            agent.log('learned',skill=name,**change)
+        review.update(inventory=inventory(),promoted=list(changes))
         agent.log('maintenance',**review)
         db.commit()
     except BaseException:
@@ -182,7 +221,7 @@ def maintain():
     return dict(status='Reviewed',through=through,turns=turns,indexed=review['indexed'],
                 failures=failures,budget=BUDGET,library_tokens=review['library_tokens'],styles=review['styles'],
                 splits=[k for k,v in plans.items() if 'split' in v],
-                shortcuts=[k for k,v in plans.items() if 'shortcut' in v],
+                shortcuts=list(changes),
                 libraries=sorted(set(review.get('libraries',{}).values())),issues=issues)
 
 

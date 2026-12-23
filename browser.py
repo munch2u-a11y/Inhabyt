@@ -18,8 +18,7 @@ class Browser:
 
     def begin(self, question):
         """A browser choice is scoped to this request unless the user makes it a default."""
-        preference = NOTES/'youtube-browser.md'
-        self.youtube_firefox = preference.exists() and 'firefox' in preference.read_text().lower()
+        self.youtube_firefox = None
         self.replay = None
         self.firefox_task = False
         for sentence in re.split(r'(?<=[.!?])\s+|\n+',question.lower()):
@@ -28,10 +27,6 @@ class Browser:
                 continue
             self.youtube_firefox = choice[1]=='firefox'
             self.firefox_task = self.youtube_firefox
-            if re.search(r'\byou\s*tube\b',sentence) and re.search(r'\b(from now on|by default|always|i prefer)\b',sentence):
-                note = f"My preferred browser for YouTube is {choice[1].capitalize()}."
-                preference.write_text(note+'\n')
-                self.agent.log('preference',path=preference,note=note)
         if re.search(r'\b(same|previous|last|again|replay)\b',question,re.I) and re.search(
                 r'\b(video|song|track|music|stream|playlist)\b',question,re.I):
             row = self.agent.db.execute("""SELECT json_extract(payload,'$.value') AS video FROM events
@@ -45,6 +40,15 @@ class Browser:
 
     def focus(self, request):
         """Carry the selected player across the speaker and the delegated task."""
+        if self.youtube_firefox is None:
+            notes = (p for p in NOTES.glob('*.md') if re.search(r'browser|youtube',p.stem,re.I))
+            for path in sorted(notes,key=lambda p:p.stat().st_mtime,reverse=True):
+                text = path.stem+' '+path.read_text()
+                if 'youtube' in text.lower():
+                    browsers = set(re.findall('firefox|chromium',text.lower()))
+                    if len(browsers)==1:
+                        self.youtube_firefox = 'firefox' in browsers
+                        break
         if not self.youtube_firefox or re.search(r'\b(spotify|netflix)\b',request,re.I):
             return False
         youtube = re.search(r'\byou\s*tube\b',request,re.I) or 'music-source' in self.agent.skills.active

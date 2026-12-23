@@ -6,35 +6,38 @@ import threading
 from pathlib import Path
 
 from agent import Agent, Stopped
+from channels import Channels
 from identity import BASE_VOICE, PERSONAS, PROFILE, VOICES, audio_nodes, profile, save
 import voice
 
 
-def respond(agent, question, aloud, display):
+def respond(agent, channels, question, route, display):
     try:
-        answer = agent.ask(question,spoken=aloud)
-        display(profile['name'],answer)
-        if aloud:
-            agent.status('Speaking')
-            frames = voice.speak(answer,agent.stop)
-            agent.log('speech',frames=frames,interrupted=agent.stop.is_set())
+        answer = agent.ask(question,route=route)
+        channels.deliver(route,answer,agent,display)
     except Exception as exc:
-        agent.log('interrupted',reason=str(exc))
+        agent.log('interrupted',reason=str(exc),recipient=route.speaker,**route.address())
         display('Stopped' if isinstance(exc,Stopped) else 'Error',str(exc))
-        if isinstance(exc,Stopped) and aloud and not agent.stop.is_set():
+        if isinstance(exc,Stopped) and route.aloud and not agent.stop.is_set():
             voice.speak(str(exc),agent.stop)
 
 
 def terminal(args):
     def status(s):
         print(s,file=sys.stderr,flush=True)
-    def submit(q):
-        if args.listen or args.audio:
-            print('You:',q,flush=True)
-        respond(agent,q,args.speak or args.listen,lambda name,text: print(f'{name}: {text}',flush=True))
+    channels = Channels()
+    def submit(q,route=None):
+        if route is None:
+            channel = 'voice' if args.listen or args.audio else 'terminal'
+            route = channels.local(q,channel,args.speak or args.listen)
+        if args.listen or args.audio or args.telegram:
+            print(route.label+':',q,flush=True)
+        respond(agent,channels,q,route,lambda name,text: print(f'{name}: {text}',flush=True))
     agent = Agent(status)
     try:
-        if args.listen:
+        if args.telegram:
+            channels.listen(submit,status)
+        elif args.listen:
             enabled = threading.Event()
             enabled.set()
             voice.listen(enabled,threading.Event(),submit,status)
@@ -47,7 +50,7 @@ def terminal(args):
             submit(args.question)
         else:
             while True:
-                q = input('You: ').strip()
+                q = input((channels.local_speakers.get('terminal') or profile['user'] or 'You')+': ').strip()
                 if q:
                     submit(q)
     except (EOFError,KeyboardInterrupt):
@@ -123,6 +126,7 @@ def desktop():
     for button in (talk,send,stop):
         bottom.pack_start(button,False,False,0)
     tasks = queue.Queue()
+    channels = Channels()
     busy = threading.Event()
     mic = threading.Event()
     agent_ready = threading.Event()
@@ -235,29 +239,41 @@ def desktop():
             return
         agent_ready.set()
         idle(ready)
+        if channels.token:
+            def remote(text,route):
+                done = threading.Event()
+                tasks.put((text,route,done))
+                done.wait()
+            threading.Thread(target=channels.listen,args=(remote,progress),daemon=True).start()
         cursor = 0
         while True:
             # Show terminal and voice turns in the same scrollback. Our own
             # turn is already on screen, including its live tool activity.
-            for turn,user,answer in agent.db.execute(
-                    'SELECT id,question,answer FROM conversation WHERE id>? ORDER BY id',(cursor,)):
+            for turn,user,answer,speaker,author,channel in agent.db.execute(
+                    'SELECT id,question,answer,speaker,agent_name,channel FROM transcript WHERE id>? ORDER BY id',(cursor,)):
                 cursor = turn
                 if turn != agent.last_turn:
-                    display('You',user)
-                    display(profile['name'],answer)
+                    display((speaker or 'You')+(' · '+channel if channel else ''),user)
+                    display(author or profile['name'],answer)
             try:
-                q,say = tasks.get(timeout=1)
+                q,route,done = tasks.get(timeout=1)
             except queue.Empty:
                 continue
-            display('You',q)
-            respond(agent,q,say,display)
-            idle(controls,True)
-    def enqueue(q,say):
+            if done:
+                busy.set()
+                idle(controls,False)
+            display(route.label,q)
+            respond(agent,channels,q,route,display)
+            if done:
+                done.set()
+            if tasks.empty():
+                idle(controls,True)
+    def enqueue(q,say,channel='desktop'):
         if busy.is_set():
             return
         busy.set()
         controls(False)
-        tasks.put((q,say))
+        tasks.put((q,channels.local(q,channel,say),None))
     def send_text(*_):
         q = entry.get_text().strip()
         if q and not busy.is_set():
@@ -274,7 +290,7 @@ def desktop():
             queued = threading.Event()
             def push():
                 if current.is_set():
-                    enqueue(q,True)
+                    enqueue(q,True,"voice")
                 queued.set()
             idle(push)
             queued.wait()
@@ -337,6 +353,7 @@ if __name__ == '__main__':
     p.add_argument('--branch',help=argparse.SUPPRESS)
     p.add_argument('--speak',action='store_true')
     p.add_argument('--listen',action='store_true')
+    p.add_argument('--telegram',action='store_true',help='Listen for messages from Telegram contacts')
     p.add_argument('--audio',metavar='FILE')
     p.add_argument('--chat',action='store_true',help='Interactive terminal')
     p.add_argument('question',nargs='?')
@@ -346,7 +363,7 @@ if __name__ == '__main__':
         from services import connect_gmail
         connect_gmail()
         sys.exit()
-    if args.question or args.listen or args.audio or args.chat:
+    if args.question or args.listen or args.audio or args.chat or args.telegram:
         terminal(args)
     else:
         desktop()

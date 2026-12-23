@@ -1,6 +1,20 @@
-# 14 · Downloads, Gmail and external AI
+# 14 · Telegram, downloads, Gmail and external AI
 
-Inhabyt runs core inference locally. Its installation and connected tools have distinct network paths. The public downloader's URL checks apply to that downloader. Browser navigation, Gmail, the configured AI endpoint and generated code use other clients. [setup L14–50](../setup#L14-L50) · [downloads.py L15–44](../downloads.py#L15-L44) · [browser.py L77–101](../browser.py#L77-L101) · [services.py L23–36](../services.py#L23-L36) · [services.py L73–83](../services.py#L73-L83) · [actions.py L149–158](../actions.py#L149-L158)
+Model inference and speech run locally by default. A Telegram exchange crosses the network as part of the conversation. Downloads, browser navigation, Gmail and optional external AI use their own clients when a task calls for them. Only the public downloader applies the URL checks described below.
+
+## Telegram direct messages
+
+[Configuration and contact example](guide.md#optional-telegram-direct-messages) · [Receiver](../channels.py#L30-L91) · [Delivery](../channels.py#L93-L103)
+
+The desktop starts a background receiver when `INHABYT_TELEGRAM_TOKEN` is present. The terminal starts it with `--telegram`. Both read `contacts.json` from the active profile at launch. A contact’s numeric `telegram` value maps to a name. Duplicate IDs or aliases assigned to different people raise a configuration error.
+
+**Incoming messages.** The receiver calls [getUpdates](https://core.telegram.org/bots/api#getupdates) with a 30-second long poll. It submits a request only for a private chat whose ID matches the sender, whose sender is listed and whose message has text. The name comes from the ID mapping. Text such as “This is Ben” inside Maya’s message cannot change the route. Telegram has access to the message and reply. The local journal stores their text and routing metadata alongside other conversations.
+
+**Outgoing replies.** The application splits long replies at natural boundaries within 4,096 characters. Each [sendMessage](https://core.telegram.org/bots/api#sendmessage) call uses the original chat ID and references the original message in `reply_parameters`. For each successful part the application checks the returned chat ID and records a `delivery` event with the local turn, recipient, original IDs and Telegram’s `sent_id`. A receipt establishes API acceptance. Only the recipient can confirm they read it.
+
+**Recovery.** The next update number lives in `telegram-<bot-id>.offset` in the profile. The receiver advances it after each update, including skipped updates and submissions for which the [response handler](../app.py#L14-L23) caught an error. A crash before the offset write can repeat work. A failed send can leave a saved answer with no delivery, or only some parts delivered. Check the original chat and any completed tool actions before retrying. The application does not redirect a failed message to another outlet.
+
+**Verification status.** The terminal reported the missing bot and contact configuration in the local check. Live Telegram receipt and delivery remain unverified. To verify a configured receiver, send a private question from a listed account and compare the reply in that chat with its `delivery` event.
 
 ## Public HTTPS files
 
@@ -12,7 +26,7 @@ A 200 response streams into a temporary file. The client compares the advertised
 
 ## Gmail
 
-The `--connect-gmail` branch runs an installed-app OAuth flow using `google_credentials.json` from the profile. It requests read-only and send scopes, writes `gmail.json` and sets mode 0600. API requests create an authorized session for the current account, mapping missing credentials and refresh failures to a sign-in request. [app.py L343–348](../app.py#L343-L348) · [services.py L11–36](../services.py#L11-L36)
+The `--connect-gmail` branch runs an installed-app OAuth flow using `google_credentials.json` from the profile. It requests read-only and send scopes, writes `gmail.json` and sets mode 0600. API requests create an authorized session for the current account, mapping missing credentials and refresh failures to a sign-in request. [Gmail entry point](../app.py#L360-L365) · [services.py L11–36](../services.py#L11-L36)
 
 | Tool | Data and externally visible effect | Evidence |
 |---|---|---|
@@ -23,14 +37,14 @@ The `--connect-gmail` branch runs an installed-app OAuth flow using `google_cred
 
 ## Optional service
 
-`ask_service` needs `INHABYT_AI_URL` and `INHABYT_AI_MODEL`. It adds a bearer credential when `INHABYT_AI_KEY` is set, sends one caller-supplied user message and takes the first returned message content. There is no automatic history upload in this function. The calling model can still include contextual material in that question. [services.py L73–83](../services.py#L73-L83) · [agent.py L17–19](../agent.py#L17-L19)
+`ask_service` needs `INHABYT_AI_URL` and `INHABYT_AI_MODEL`. It adds a bearer credential when `INHABYT_AI_KEY` is set, sends one caller-supplied user message and takes the first returned message content. There is no automatic history upload in this function. The calling model can still include contextual material in that question. [services.py L73–83](../services.py#L73-L83) · [Service settings](../hardware.py#L11-L16)
 
 ## Audit findings
 
-- **Service content can persist locally.** Dispatcher call records contain arguments and result records contain complete values before paging. Read email, sent content and external prompts can therefore persist in the journal. Input logging can duplicate included excerpts. The automatic preference filter operates on a different path. [agent.py L328–329](../agent.py#L328-L329) · [agent.py L381–399](../agent.py#L381-L399) · [agent.py L422–458](../agent.py#L422-L458)
-- **Sending is consequential at invocation.** Recipient clarification is described in the tool text. The method itself submits immediately. If a response is lost, inspect the sent mailbox before retrying to avoid duplicate delivery. [services.py L65–71](../services.py#L65-L71) · [agent.py L422–444](../agent.py#L422-L444)
+- **Service content can persist locally.** Dispatcher records include arguments and full results before paging. Email, external prompts and file content can therefore appear in the journal. The model input log can contain further copies. [Dispatch](../agent.py#L469-L518) · [Model input](../agent.py#L347-L365)
+- **Sending is consequential at invocation.** Recipient clarification is described in the tool text. The method itself submits immediately. If a response is lost, inspect the sent mailbox before retrying to avoid duplicate delivery. [services.py L65–71](../services.py#L65-L71) · [agent.py L469–492](../agent.py#L469-L492)
 - **The external endpoint is configuration-controlled.** The method uses the supplied URL directly and assumes the first choice has text. A missing model, connection failure or mismatched response format can surface as a tool failure. The downloader's HTTPS validation is not called here. [services.py L73–83](../services.py#L73-L83) · [downloads.py L15–21](../downloads.py#L15-L21)
-- **Network requests can stall a turn.** The shown service calls and downloader do not set explicit request deadlines. Gmail search also performs serial per-message lookups. A slow dependency can block the synchronous dispatcher until control returns. [services.py L23–36](../services.py#L23-L36) · [services.py L49–55](../services.py#L49-L55) · [downloads.py L54–68](../downloads.py#L54-L68) · [agent.py L422–430](../agent.py#L422-L430)
+- **Network requests can stall.** The Telegram long-poll duration controls how long the server waits for updates. The HTTP client has no explicit connection or read deadline. Desktop polling runs in a separate thread, but a slow send can hold up the response worker. [Telegram client](../channels.py#L54-L81) · [Desktop worker](../app.py#L241-L270)
 
 **Acceptance check · pending.** On an already connected profile, compare unread counts and a known message with the mailbox UI and confirm read status is preserved. For a requested public file, compare its saved hash with a publisher-provided value when available. No outbound messages or service calls were made for this review.
 

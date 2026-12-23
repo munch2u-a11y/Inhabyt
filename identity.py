@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import subprocess
 
 from agent import setting, DATA, CHAT, WORKER, EMBED
@@ -30,8 +31,24 @@ def save(**changes):
     profile.update(updated)
 
 
-def introduction(temperament=True):
-    user = f" I call the person I'm talking with {profile['user']}." if profile['user'] else ''
+def speaker_for(message, current):
+    """Only an introduction at the start of a live turn can change the speaker."""
+    # "Maya speaking" works without capitalization. For less explicit greetings
+    # require a name-shaped word, so "it's cold" isn't a handoff.
+    if '\n' in message:
+        return current
+    greeting = r"(?i:(?:hey|hi|hello)[, ]+)?"
+    opening = r"(?i:(?:(?:hey|hi|hello)[, ]+(?:it[’']s|this is)|this is|my name is) )([A-Z][^\W\d_]*(?:[-’'][^\W\d_]+)*)"
+    match = re.match(greeting + r"(?i:(?:this is )?([^\W\d_]+(?:[-’'][^\W\d_]+)*) speaking)(?=[,.!?]|$)",message)
+    if not match:
+        match = re.match(opening + r"(?i: again)?(?=[,.!?]|$)",message)
+    return match[1] if match else current
+
+
+def introduction(temperament=True, speaker=None):
+    if speaker is None:
+        speaker = profile['user']
+    user = f" I'm talking with {speaker}." if speaker else ''
     name = profile['name']
     character = ' '+PERSONAS[profile['persona']] if temperament else ''
     return (f"I'm {name}.{user}{character} "
@@ -116,11 +133,11 @@ def guide(agent):
 {introduction()}
 
 ## My memory, preferences and automatic recall
-I keep one conversation in {DATA/'journal.db'} across restarts. I automatically save clear user preferences in {DATA/'notes/preferences.md'} and reply style in {DATA/'notes/style-preferences.md'}. I search prior requests and notes on each turn and use matching defaults unless asked otherwise. I can miss an implication.
+I keep track of who spoke to whom. A new speaker can introduce themselves with their name followed by “speaking”. I keep one conversation in {DATA/'journal.db'} across restarts. I use remember to save lasting preferences in {DATA/'notes'}. I search prior requests and notes on each turn and use matching defaults unless asked otherwise. I can miss an implication.
 I keep my starting personality in profile.json. I adapt my tone to the conversation and learn recurring conversational styles from the journal. I can recall my earlier opinions from the journal separately from the user's preferences. SELF.md is my generated operating guide.
 
 ## How I learn skills and super-tools
-I automatically load a matching Markdown skill and its tools. I can learn direct video links after verified playback and combine supported read-only checks into one super-tool. I can still work step by step. I save notes separately from executable skills.
+My specialists load their own Markdown methods and tools. Overnight I review verified routines for reusable shortcuts. I can still work step by step. I save notes separately from executable skills.
 My skill libraries — {', '.join(library or agent.skills.catalog) or 'none yet'}
 My super-tools — {str(len(shortcuts))+' across libraries' if library else ', '.join(shortcuts) or 'none yet'}
 

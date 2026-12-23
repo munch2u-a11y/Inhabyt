@@ -8,6 +8,7 @@
 !/agent.py
 !/app.py
 !/browser.py
+!/channels.py
 !/context_window.py
 !/desktop.py
 !/documents.py
@@ -62,3 +63,4 @@
 !/docs/screenshots/fireplace-return.png
 !/docs/screenshots/fireplace-shortcut.png
 !/docs/screenshots/fireplace.png
+!/hardware.py

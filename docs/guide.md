@@ -1,10 +1,10 @@
 # Using Inhabyt
 
-[Inhabyt](../README.md) · [Get started](#get-started) · [Teach a routine](#teach-a-routine) · [Connect Gmail](#connect-gmail) · [Documentation](README.md)
+[Inhabyt](../README.md) · [Get started](#get-started) · [Share a conversation](#sharing-one-conversation) · [Telegram](#optional-telegram-direct-messages) · [Teach a routine](#teach-a-routine) · [Connect Gmail](#connect-gmail) · [Documentation](README.md)
 
 ## Get started
 
-**Start with a Linux desktop.** You’ll need GTK 3, PipeWire, WirePlumber and system Python 3.11 or newer. A GPU is optional. Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and [Ollama](https://ollama.com/download/linux) first. Have Ollama running locally. Setup downloads several gigabytes of models and software and reuses compatible local files.
+**Start with a Linux desktop.** You’ll need GTK 3, PipeWire, WirePlumber and system Python 3.11 or newer. A GPU is optional. Install [uv](https://docs.astral.sh/uv/getting-started/installation/). The wizard can open the official [Ollama installer](https://ollama.com/download/linux) or start an existing local installation. Terminal setup requires Ollama running first. Setup downloads several gigabytes of models and software and reuses compatible local files.
 
 <details>
 <summary>Ubuntu 24.04 desktop packages</summary>
@@ -18,11 +18,12 @@ Run `ollama list` to check the local service. A successful empty list is fine. T
 </details>
 
 1. **Open the setup wizard.** Clone this repository into a folder you plan to keep. Open a terminal in that folder and run `./inhabyt`.
-2. **Click Install Inhabyt.** The wizard checks the computer, prepares the browser and voice, installs the models and adds application shortcuts. Leave the desktop option checked if you want icons there too.
-3. **Click Open Inhabyt.** Give your Agent a name, choose its starting personality, voice and microphone, then click **Hatch**.
-4. **Wait for Ready or the wake prompt.** Your Agent discovers installed apps, default programs and available devices. It builds a local guide and a few starter shortcuts to suit the machine. Click **Try a sound check** or type “What apps can I use to write a document?”
+2. **Choose a model.** Connect Ollama and tell the helper what else runs on this computer. For example, “I play games on this PC while we talk.” Leave your usual apps open. You can specify how much memory to leave free or let the helper choose. Click **Install Inhabyt** to set up the browser, voice, models and shortcuts.
+3. **Review the measurements.** The wizard tries larger windows while checking model placement, free memory and short reply speed. Pick a tested window and click **Save and open Inhabyt**. See [how calibration works](04-context.md#calibration).
+4. **Hatch your Agent.** Give your Agent a name, choose its starting personality, voice and microphone, then click **Hatch**.
+5. **Wait for Ready or the wake prompt.** Your Agent discovers installed apps, default programs and available devices. It builds a local guide and a few starter shortcuts to suit the machine. Click **Try a sound check** or type “What apps can I use to write a document?”
 
-From then on, open **Inhabyt** from Applications. **Inhabyt Setup** reopens the wizard. If you named your Agent Willow, say “Hey Willow,” “OK Willow” or simply “Willow.” You can follow up without the name for a few seconds.
+From then on, open **Inhabyt** from Applications. **Inhabyt Setup** reopens the wizard. Use **Calibrate** after changing hardware or models. Close the chat window first so the test can load the models at different sizes. **Open Inhabyt** keeps the current settings. If you named your Agent Willow, say “Hey Willow,” “OK Willow” or simply “Willow.” You can follow up without the name for a few seconds.
 
 > **Your desktop, your permissions.** With a microphone available, wake listening starts automatically. Anyone nearby can speak a request. The wake button pauses listening. An Agent can run commands, change files and send connected mail without a separate approval prompt. Start with a task you can easily check.
 
@@ -39,10 +40,56 @@ Open **Profile** to change the Agent’s name, your preferred name, starting per
 | `./setup` | Install or refresh from a terminal |
 | `./inhabyt --chat` | Continue the conversation by text in a terminal |
 | `./inhabyt --listen` | Start continuous voice interaction |
+| `./inhabyt --audio question.wav --speak` | Transcribe a file and speak the answer. Omit `--speak` for text output only. |
+| `./inhabyt --telegram` | Receive private text messages from [configured Telegram contacts](#optional-telegram-direct-messages) in the terminal |
 | `./inhabyt "What is my speaker volume?"` | Submit a single request |
 | `./inhabyt --maintain` | Review the active profile now |
 
 To add a Piper voice, run `.venv/bin/python -m piper.download_voices --download-dir data/voices en_GB-alba-medium`, then reopen **Profile**.
+
+## Sharing one conversation
+
+Give your agent a wake word and enter your name in **Profile → Your name**. Your name is optional. It gives the agent a starting point when nobody has introduced themselves yet.
+
+Suppose the agent is called June. Maya is typing and Ben wants to join in.
+
+| What happens | Who gets the reply |
+|---|---|
+| Maya types “Maya speaking. How do I make YouTube fullscreen?” | Maya gets a text reply. The desktop also reads it aloud if **Speak** is on. |
+| Ben says “Hey June, this is Ben speaking. What did Maya ask?” | June answers Ben aloud. Mentioning Maya leaves Ben as the speaker. |
+| Maya types “What did Ben ask you?” | The keyboard still belongs to Maya. |
+| Ben types “Ben speaking. What was I asking you out loud?” | The keyboard switches to Ben. June can use the earlier voice turn. |
+
+**When changing speakers**, put the introduction first. Try “This is Maya speaking.” in text or after the wake word. Check the name beside the message. If speech recognition misses a name, repeat the introduction on that input. Typing a name changes the keyboard speaker only. Restarting restores the profile default. Inhabyt uses the words it transcribes and cannot identify a person by the sound of their voice.
+
+Everyone using the same profile shares the transcript, notes, skills, connected accounts and desktop permissions. Use a [separate profile](#profiles-and-maintenance) for independent histories.
+
+### Optional Telegram direct messages
+
+1. Create a dedicated bot with [BotFather](https://core.telegram.org/bots/tutorial#obtain-your-bot-token) using `/newbot`. Keep the token for the next step. Inhabyt uses [long polling](https://core.telegram.org/bots/api#getupdates). Use one receiver for the bot and leave webhooks disabled.
+2. In the active profile, create `contacts.json` (normally `data/contacts.json`). Replace the example number with the person’s numeric Telegram user ID. Use one entry per person. The `telegram` field links a private account to a name. Optional aliases map local introductions to that same name.
+
+```json
+{
+  "Maya": {"aliases": ["Maia"], "telegram": 123456789},
+  "Ben": {"aliases": ["Benjamin"]}
+}
+```
+
+3. From the installation folder, start the desktop app in Bash. The token stays in this shell’s environment while it is open.
+
+```bash
+read -rs -p "Telegram bot token " INHABYT_TELEGRAM_TOKEN
+echo
+export INHABYT_TELEGRAM_TOKEN
+./inhabyt
+```
+
+For a terminal receiver, run `./inhabyt --telegram` in place of the last command. A desktop shortcut launched outside this shell needs the variable in its own environment. Restart the receiver after changing contacts. Local aliases work without a bot.
+
+4. Send the bot a private text message from a listed account. Check for a reply attached to that message in Telegram. The desktop transcript also shows the exchange. Telegram replies stay in text even when **Speak** is enabled.
+
+Inhabyt accepts private text from listed accounts. It skips group messages, audio attachments and unlisted senders. If a reply is missing, check the [receiver and delivery records](14-services.md#telegram-direct-messages) before resending a request that performs an action.
 
 ## Teach a routine
 
@@ -58,12 +105,14 @@ Start with something you already do. When we asked June to set up background mus
 
 ### Check what your agent saved
 
+Look for a verified `remember` result or the corresponding file in `data/notes/` to confirm a preference was saved. A worker saves the procedure in its own library. After two matching, verified runs of the same method, overnight review can add a shortcut to that file. Run `./inhabyt --maintain` to review it now. In the activity feed, **Using skill** means the method was loaded. **Using run_fireplace_ambiance** means the worker called the shortcut.
+
 Open `data/skills/<name>/SKILL.md` in the default profile to inspect a skill’s directions, tool list and shortcut steps. To change the method, tell your agent which step to replace and try the routine again. Compare the activity feed with what actually happened in the browser, file or mailbox.
 
 Your agent can also write Python plugins. A plugin runs with your desktop permissions. Review the source and try it on a task you can check. [Skills and super-tools](07-skills.md) · [Plugin execution](11-execution.md)
 
 <details>
-<summary>Another recorded example · Checking whether a shortcut ran again</summary>
+<summary>Earlier version · Checking whether a shortcut ran again</summary>
 
 A new Agent has general tools for files, browsers, media and more. It needs your instructions to learn which tools to combine, what matters and what to leave alone. Here’s a routine we taught a fresh Agent through chat.
 
@@ -116,7 +165,7 @@ Try “Write a five-section guide for new volunteers, about 2,400 words. Save it
 
 ## Profiles and maintenance
 
-The default profile is `data/` beside the launcher. It holds your history, browser state, credentials, learned skills and work files. Share only the Git repository. A copy of the installation directory would include this private data. Keep passwords out of chat. Back it up separately with Inhabyt closed. Journal entries can include messages, file contents, email, tool arguments and results. Do not upload this directory or run `git clean -x` on your installation.
+The default profile is `data/` beside the launcher. It holds your history, contact mappings, Telegram polling position, browser state, credentials, learned skills and work files. Share only the Git repository. A copy of the installation directory would include this private data. Keep passwords out of chat. Back it up separately with Inhabyt closed. Journal entries can include messages, file contents, email, tool arguments and results. Do not upload this directory or run `git clean -x` on your installation.
 
 To start a separate Agent, use the same alternate directory every time you open it.
 
@@ -140,6 +189,7 @@ The default Agent uses Qwen3.5 9B for conversation and delegated tasks, Qwen3.5 
 | `INHABYT_SESSION_TOKENS`, `INHABYT_SESSION_RECALL` | [Additional same-session recall](05-memory.md) |
 | `INHABYT_MIC`, `INHABYT_VOICE`, `INHABYT_WHISPER` | Select the input, default Piper voice path and transcription model. |
 | `INHABYT_FOLLOWUP`, `INHABYT_PAUSE_MS` | Follow-up seconds and end-of-speech silence in milliseconds. |
+| `INHABYT_TELEGRAM_TOKEN` | Bot token for [Telegram direct messages](#optional-telegram-direct-messages). The desktop starts the receiver when this variable is set. |
 | `INHABYT_AI_URL`, `INHABYT_AI_MODEL`, `INHABYT_AI_KEY` | Optional external service. Set the full chat completions endpoint, model and any required key. Questions sent to that service leave your computer. |
 
 Earlier `CLOSEDAI_*` and `JUNE_*` settings remain compatible. Use `INHABYT_*` for new installations. Reopen setup from the destination after moving a checkout so the installed shortcuts point to the right place.

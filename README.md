@@ -2,7 +2,7 @@
 
 **Inhabyt is a local voice and text agent for the Linux desktop.** You can talk it through a task, correct a step, then ask for the same result in different words after a restart.
 
-[Get started](docs/guide.md#get-started) · [Walkthrough](#how-an-agent-learns-a-routine) · [Results](#conversation-recall-results) · [Docs](docs/README.md)
+[Get started](docs/guide.md#get-started) · [Shared conversations](#sharing-a-computer) · [Walkthrough](#how-an-agent-learns-a-routine) · [Results](#conversation-recall-results) · [Docs](docs/README.md)
 
 A correction like “use Firefox for YouTube from now on” needs to reach the worker that opens the browser, even if your next request is just “put on some music.” The same instruction would waste space in the prompt for proofreading a draft.
 
@@ -10,7 +10,7 @@ Inhabyt keeps a local journal and a library of editable skills. Each task draws 
 
 ## Run it locally
 
-After [installing the prerequisites](docs/guide.md#get-started) and starting Ollama, clone the repository and launch the setup wizard.
+After [installing the prerequisites](docs/guide.md#get-started), clone the repository and launch the setup wizard.
 
 ```sh
 git clone https://github.com/munch2u-a11y/Inhabyt.git
@@ -18,9 +18,19 @@ cd Inhabyt
 ./inhabyt
 ```
 
-The wizard downloads the models and asks you to choose a name, voice and microphone. Your agent then checks which applications and devices are available and builds a guide to your machine. You can type or speak to it by name.
+Setup can start or install Ollama. Describe how you use the computer and pick a model. The wizard measures several context sizes with memory running, shows how much room your apps would have, and lets you choose a result. Choose a name, voice and microphone. On first launch, the agent checks which applications and devices are available and builds a guide to your machine.
 
 Speech and model inference run locally. The agent works with your desktop permissions, including the ability to edit files, run commands and send email through a connected account. [Profile storage](docs/guide.md#profiles-and-maintenance) · [Network access](docs/14-services.md) · [Model options](docs/guide.md#models-and-configuration)
+
+## Sharing a computer
+
+Maya types a question about fullscreen playback in Firefox. Ben joins in by voice. “Hey June, this is Ben speaking. What did Maya ask?” June answers Ben aloud. When Maya types “How did he get in touch?” the agent can answer her in the same conversation.
+
+Two details make that exchange work. Inhabyt records who spoke to whom and which channel they used. It also remembers the current speaker separately for the keyboard and microphone. Introducing yourself on one leaves the other alone. The name comes from the transcript, so a missed introduction can leave the previous speaker active.
+
+[Telegram direct messages](docs/guide.md#optional-telegram-direct-messages) use the same conversation. A request carries its return address while the agent works. Telegram replies go back to the original message in the same chat. Everyone using that profile shares its memory and desktop access.
+
+[How to switch speakers](docs/guide.md#sharing-one-conversation) · [What happened in the text and voice test](docs/02-interface-voice.md#observed-channel-switches)
 
 ## Working within 10,240 tokens
 
@@ -28,7 +38,7 @@ Our test machine ran Qwen3.5 9B on a GeForce RTX 3060. The 10,240-token window h
 
 ### What the agent needs for one task
 
-The model talking to you sees a short description of a matching [skill](docs/07-skills.md). When it delegates the task, a worker loads the procedure and its tools in a separate context. The same model can play both roles. A browser worker can inspect several pages, for example, and return the answer without copying every page into the conversation.
+The speaker can answer, look up a memory, save a preference or delegate a task. When it delegates, the selected worker searches its own [skill library](docs/07-skills.md) and loads the matching procedure and tools in a separate context. The same model can play both roles. A browser worker can inspect several pages, for example, and return the answer without copying every page into the conversation.
 
 A [document reader](docs/09-reader.md) divides a large file near headings and paragraph breaks, builds an overview from source passages and indexes the original text. Ask about a sentence in chapter six and the reader can go back to those lines even if the sentence never made it into the overview. Oversized browser results and pasted text go through the same reader.
 
@@ -58,13 +68,15 @@ We started with a fresh Inhabyt profile named June and asked for background musi
 
 We then asked June to use Firefox and go fullscreen. June saved the browser preference but missed fullscreen on the first try. We pointed that out in chat and June corrected the skill.
 
-Once we liked the video June found, we asked to keep that exact one. June saved a **super-tool**, a shortcut that opens the same video in Firefox, switches to fullscreen and checks that it’s playing. After restarting June, we tried both the shortcut and a more casual request.
+We asked June to keep the exact video we liked. The **super-tool** in this walkthrough opens the saved link in Firefox, switches to fullscreen and checks playback in one call. After restarting June, we tried both the shortcut and a more casual request.
 
 > Can you put the fire back on while I read?
 
 The screenshot shows that casual request. In the activity feed, June loads Ambient Player and uses `play_video` with the saved link. The same fireplace is playing behind the chat window, without another YouTube search.
 
 [![June’s chat and activity feed over the fireplace video playing in Firefox.](docs/screenshots/fireplace.png)](docs/fireplace.md)
+
+In the current version, [overnight review](docs/08-maintenance.md#which-changes-qualify) adds a shortcut to the existing skill after at least two matching, verified runs. The worker can still choose individual tools when it loads the skill. The activity feed shows which it used.
 
 [See the full conversation in seven screenshots](docs/fireplace.md) · [See June run the saved super-tool](docs/fireplace.md#4-ask-differently-after-a-restart)
 

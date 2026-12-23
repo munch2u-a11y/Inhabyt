@@ -45,7 +45,8 @@ else:
     print(CHECK)
 PY
 )
-for model in "${INHABYT_MODEL:-${CLOSEDAI_MODEL:-${JUNE_MODEL:-qwen3.5:9b}}}" "${INHABYT_WORKER:-${CLOSEDAI_WORKER:-${JUNE_WORKER:-}}}" "$checker" qwen3.5:4b qwen3-embedding:0.6b; do
+speaker=$("$py" -c 'from agent import CHAT; print(CHAT)')
+for model in "$speaker" "${INHABYT_WORKER:-${CLOSEDAI_WORKER:-${JUNE_WORKER:-}}}" "$checker" qwen3.5:4b qwen3-embedding:0.6b; do
     [ -z "$model" ] || ollama show "$model" >/dev/null 2>&1 || ollama pull "$model"
 done
 
